@@ -14,14 +14,17 @@ st.set_page_config(page_title="AL-HALAL Bill Extractor", layout="centered")
 st.title("Bill to Excel Converter")
 st.write("Upload the pictures of your monthly bills below.")
 
-# ─────────────────────────────────────────────
-# 🛑 PASTE YOUR API KEYS HERE
-
-
-GEMINI_API_KEY     = st.secrets["GEMINI_API_KEY"]
-OPENROUTER_API_KEY = st.secrets["OPENROUTER_API_KEY"]
-GROQ_API_KEY       = st.secrets["GROQ_API_KEY"]
-# ─────────────────────────────────────────────
+# ─── API Keys ─────────────────────────────────────────────
+try:
+    GEMINI_API_KEY     = st.secrets["GEMINI_API_KEY"]
+    OPENROUTER_API_KEY = st.secrets["OPENROUTER_API_KEY"]
+    GROQ_API_KEY       = st.secrets["GROQ_API_KEY"]
+except Exception:
+    # Running locally — paste your real keys here
+    GEMINI_API_KEY     = "YOUR_GEMINI_KEY_HERE"
+    OPENROUTER_API_KEY = "YOUR_OPENROUTER_KEY_HERE"
+    GROQ_API_KEY       = "YOUR_GROQ_KEY_HERE"
+# ──────────────────────────────────────────────────────────
 
 GEMINI_MAX_REQUESTS = 20
 GEMINI_BATCH_SIZE   = 2
@@ -64,6 +67,10 @@ def apply_math(data):
         pass
     return data
 
+def clean_unknown(data):
+    """Replace UNKNOWN values with empty string for cleaner output."""
+    return {k: ("" if str(v).strip().upper() == "UNKNOWN" else v) for k, v in data.items()}
+
 def has_empty_fields(result):
     """Returns True if any important field is missing, blank, or UNKNOWN."""
     important = ["S.NO.", "Date", "TOTAL IN AED", "DESCRIPTION"]
@@ -75,7 +82,8 @@ def has_empty_fields(result):
 
 def is_groq_rate_limit_error(e):
     """Detects if the error is a Groq rate limit (429)."""
-    return "429" in str(e) or "rate_limit" in str(e).lower() or "rate limit" in str(e).lower()
+    error_str = str(e).lower()
+    return "429" in str(e) or "rate_limit" in error_str or "rate limit" in error_str
 
 def build_prompt(num_images):
     return f"""
@@ -89,8 +97,8 @@ def build_prompt(num_images):
         "Date": "The date at the top right in DD.MM.YYYY format (e.g., 18.07.2026)",
         "Emirate": "The area written at the bottom of the description (e.g., Rigga, Ajman, RAK, DPC Dubai)",
         "Flat Number": "Copy the flat/shop number exactly as written (e.g., Flat no 303, Shop 5). If unclear, copy as-is.",
-        "DESCRIPTION": "Write a SHORT 3-4 word summary of the repair work only (e.g., 'AC Compressor Repair', 'Oven PCB Fix'). Skip any words you cannot read clearly. Do NOT include Flat No or Emirate.",
-        "QTY": "Count total items repaired. If two separate items, add them (e.g., 1+1=2). Return as a number.(Make no mistakes and make sure to look only in QTY colom for quantity)",
+        "DESCRIPTION": "Write ONLY the heading on the first line of the description box (e.g., 'Washing Repair', 'Oven Repair'). Do NOT include Flat No, Emirate, or any other details.",
+        "QTY": "Count total items repaired. If two separate items, add them (e.g., 1+1=2). Return as a number. Look ONLY in the QTY column for quantity.",
         "UNIT PRICE": 0.0,
         "TOTAL IN AED": 0.0
     }}
@@ -109,7 +117,8 @@ def parse_response(json_text, batch_files):
     results = json.loads(json_text)
     if not isinstance(results, list):
         results = [results]
-    return [apply_math(r) for r in results]
+    # Apply math first, then clean UNKNOWN to empty string
+    return [clean_unknown(apply_math(r)) for r in results]
 
 # ─── Model Processors ─────────────────────────────────────
 
@@ -145,7 +154,7 @@ def process_batch_nemotron(batch_files):
 
 def process_single_groq(single_file):
     """Sends ONE image to Groq. Used only as a fallback."""
-    single_file.seek(0)  # Reset pointer — file may have been read already by another model
+    single_file.seek(0)
     prompt = build_prompt(1)
     content = [
         {"type": "text", "text": prompt},
@@ -161,7 +170,7 @@ def process_single_groq(single_file):
     except Exception as e:
         return None, str(e)
 
-# ─── Excel with Borders & Formatting ──────────────────────
+# ─── Excel with Borders, Sort & Totals Row ────────────────
 
 def save_to_excel(data_list):
     df = pd.DataFrame(data_list)
@@ -177,32 +186,61 @@ def save_to_excel(data_list):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
 
+    # ── Sort by S.NO. numerically ──────────────────────────
+    def sort_key(val):
+        try:
+            return int(str(val).strip())
+        except Exception:
+            return 999999  # ERROR rows go to the bottom
+
+    df = df.iloc[df["S.NO."].map(sort_key).argsort()].reset_index(drop=True)
+
+    # ── Build TOTALS row ───────────────────────────────────
+    totals_row = {col: "" for col in final_columns}
+    totals_row["DESCRIPTION"] = "TOTAL"
+    for col in ["UNIT PRICE", "TOTAL IN AED", "5% VAT", "TOTAL IN COST"]:
+        if col in df.columns:
+            totals_row[col] = round(df[col].sum(), 2)
+
+    df = pd.concat([df, pd.DataFrame([totals_row])], ignore_index=True)
+
     output = BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Monthly Bills")
         ws = writer.sheets["Monthly Bills"]
 
-        # Border style
-        thin = Side(style="thin")
+        thin   = Side(style="thin")
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-        # Header style
-        header_fill = PatternFill("solid", fgColor="2F75B6")
-        header_font = Font(bold=True, color="FFFFFF", size=11)
-        header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        # Header style — blue background, white bold text
+        header_fill  = PatternFill("solid", fgColor="2F75B6")
+        header_font  = Font(bold=True, color="FFFFFF", size=11)
+        header_align = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
-        # Apply header styling
-        for col_idx, cell in enumerate(ws[1], start=1):
+        # Totals row style — light blue background, bold text
+        totals_fill = PatternFill("solid", fgColor="D6E4F0")
+        totals_font = Font(bold=True, size=11)
+
+        total_row_idx = ws.max_row  # last row is always totals
+
+        # Apply header row styling
+        for cell in ws[1]:
             cell.border    = border
             cell.fill      = header_fill
             cell.font      = header_font
             cell.alignment = header_align
 
-        # Apply cell borders and alignment to all data rows
-        for row in ws.iter_rows(min_row=2, max_row=ws.max_row, max_col=ws.max_column):
+        # Apply data rows styling
+        for row_idx, row in enumerate(
+            ws.iter_rows(min_row=2, max_row=ws.max_row, max_col=ws.max_column), start=2
+        ):
+            is_totals_row = (row_idx == total_row_idx)
             for cell in row:
                 cell.border    = border
-                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                if is_totals_row:
+                    cell.fill = totals_fill
+                    cell.font = totals_font
 
         # Auto-fit column widths
         for col_idx in range(1, ws.max_column + 1):
@@ -229,7 +267,7 @@ uploaded_files = st.file_uploader(
 if uploaded_files:
     total = len(uploaded_files)
 
-    gemini_limit   = GEMINI_MAX_REQUESTS * GEMINI_BATCH_SIZE  # 40 bills max
+    gemini_limit   = GEMINI_MAX_REQUESTS * GEMINI_BATCH_SIZE
     gemini_files   = uploaded_files[:gemini_limit]
     nemotron_files = uploaded_files[gemini_limit:]
 
@@ -252,34 +290,28 @@ if uploaded_files:
 
     if st.button("Start Processing"):
         st.write("---")
-        all_results      = []
-        groq_limit_hit   = [False]   # list so nested function can mutate it without nonlocal
-        progress_bar     = st.progress(0)
-        batch_count      = 0
+        all_results    = []
+        groq_limit_hit = [False]
+        progress_bar   = st.progress(0)
+        batch_count    = 0
 
         def handle_result(result, file_name, model_name, batch_files_map=None):
             """Handles a single result — sends to Groq if failed or empty."""
-
             needs_groq = "Error" in result or has_empty_fields(result)
 
             if needs_groq and not groq_limit_hit[0]:
-                fname = file_name
-                source_file = None
-                if batch_files_map:
-                    source_file = batch_files_map.get(file_name)
-
+                source_file = batch_files_map.get(file_name) if batch_files_map else None
                 if source_file:
-                    st.warning(f"🔴 Sending to Groq fallback → {fname}")
+                    st.warning(f"🔴 Sending to Groq fallback → {file_name}")
                     groq_result, groq_error = process_single_groq(source_file)
-
                     if groq_error:
                         if is_groq_rate_limit_error(groq_error):
                             groq_limit_hit[0] = True
                             st.error("🔴 Groq daily limit reached! Remaining failed bills will be skipped. Please continue tomorrow.")
                             return result
                         else:
-                            st.error(f"🔴 Groq also failed for {fname}: {groq_error}")
-                            return {"S.NO.": "ERROR", "DESCRIPTION": f"All models failed for: {fname}"}
+                            st.error(f"🔴 Groq also failed for {file_name}: {groq_error}")
+                            return {"S.NO.": "ERROR", "DESCRIPTION": f"All models failed for: {file_name}"}
                     else:
                         st.success(f"✅ Bill #{groq_result.get('S.NO.', '?')} — rescued by Groq")
                         return groq_result
@@ -309,8 +341,8 @@ if uploaded_files:
                         all_results.append(final)
                 else:
                     for i, result in enumerate(results):
-                        fname  = batch[i].name if i < len(batch) else "unknown"
-                        final  = handle_result(result, fname, "Gemini", file_map)
+                        fname = batch[i].name if i < len(batch) else "unknown"
+                        final = handle_result(result, fname, "Gemini", file_map)
                         if "Error" not in final:
                             st.success(f"✅ Bill #{final.get('S.NO.', '?')} — Gemini")
                         all_results.append(final)
@@ -339,8 +371,8 @@ if uploaded_files:
                         all_results.append(final)
                 else:
                     for i, result in enumerate(results):
-                        fname  = batch[i].name if i < len(batch) else "unknown"
-                        final  = handle_result(result, fname, "Nemotron", file_map)
+                        fname = batch[i].name if i < len(batch) else "unknown"
+                        final = handle_result(result, fname, "Nemotron", file_map)
                         if "Error" not in final:
                             st.success(f"✅ Bill #{final.get('S.NO.', '?')} — Nemotron")
                         all_results.append(final)
@@ -353,15 +385,15 @@ if uploaded_files:
 
         # ── Final Summary & Download ──────────────────────
         if all_results:
-            errors   = [r for r in all_results if "Error" in r or r.get("S.NO.") == "ERROR"]
-            success  = [r for r in all_results if r.get("S.NO.") != "ERROR"]
+            errors  = [r for r in all_results if "Error" in r or r.get("S.NO.") == "ERROR"]
+            success = [r for r in all_results if r.get("S.NO.") != "ERROR"]
 
             st.write("---")
             st.success(f"🎉 Processing complete! {len(success)} bills extracted successfully.")
             if errors:
                 st.warning(f"⚠️ {len(errors)} bill(s) could not be read by any model.")
             if groq_limit_hit[0]:
-                st.error("🔴 Groq daily limit was reached during this session. Please run again tomorrow for any failed bills.")
+                st.error("🔴 Groq daily limit was reached. Please run again tomorrow for failed bills.")
 
             excel_data = save_to_excel(all_results)
             st.download_button(
