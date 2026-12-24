@@ -16,6 +16,7 @@ from openpyxl.utils import get_column_letter
 INPUT_FIELDS = ("S.NO.", "Date", "Emirate", "Flat Number", "DESCRIPTION", "QTY", "TOTAL IN AED")
 EXPORT_FIELDS = ("S.NO.", "Date", "Emirate", "Flat Number", "DESCRIPTION", "QTY",
                  "UNIT PRICE", "TOTAL IN AED", "5% VAT", "TOTAL IN COST")
+EVIDENCE_FIELDS = ("Reported VAT", "Reported net total")
 TEXT_FIELDS = INPUT_FIELDS[:5]
 # Compatibility with the shop's original monthly spreadsheet.
 VAT_RATE = Decimal("0.05")
@@ -87,7 +88,7 @@ def clean_date(value):
     if isinstance(value, (date, datetime)):
         return value.strftime("%d.%m.%Y")
     text = clean_text(value)
-    for fmt in ("%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d"):
+    for fmt in ("%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%y", "%d/%m/%y", "%d-%m-%y"):
         try:
             return datetime.strptime(text, fmt).strftime("%d.%m.%Y")
         except ValueError:
@@ -100,6 +101,8 @@ def normalize(fields: dict) -> dict:
     row["Date"] = clean_date(fields.get("Date"))
     row["QTY"] = quantity(fields.get("QTY"))
     row["TOTAL IN AED"] = money(fields.get("TOTAL IN AED"))
+    for field in EVIDENCE_FIELDS:
+        row[field] = money(fields.get(field))
     return row
 
 
@@ -119,6 +122,13 @@ def problems(fields: dict) -> list[str]:
         errors.append("Quantity must be a positive whole number")
     if row["TOTAL IN AED"] is None:
         errors.append("Subtotal missing or invalid")
+    else:
+        subtotal = row["TOTAL IN AED"]
+        expected_vat = (subtotal * VAT_RATE).quantize(MONEY, rounding=ROUND_HALF_UP)
+        expected_net = subtotal + expected_vat
+        for field, expected in zip(EVIDENCE_FIELDS, (expected_vat, expected_net)):
+            if row[field] is not None and row[field] != expected:
+                errors.append(f"{field} differs from calculated amount")
     return errors
 
 
@@ -280,7 +290,7 @@ def export_xlsx(rows: list[dict]) -> bytes:
         cell.font = Font(bold=True, color="163A45")
 
     review = book.create_sheet("Review")
-    review_fields = ("Source file", "Provider", *EXPORT_FIELDS, "Status", "Review notes")
+    review_fields = ("Source file", "Provider", *EXPORT_FIELDS, "Status", "Review notes", *EVIDENCE_FIELDS)
     review.append(review_fields)
     for index, row in enumerate((r for r in rows if r["Status"] != "Ready"), 2):
         for col, field in enumerate(review_fields, 1):
@@ -289,7 +299,7 @@ def export_xlsx(rows: list[dict]) -> bytes:
     review.auto_filter.ref = review.dimensions
 
     audit = book.create_sheet("Extraction Log")
-    audit_fields = ("Source file", "Provider", "S.NO.", "Status", "Review notes")
+    audit_fields = ("Source file", "Provider", "S.NO.", "Status", "Review notes", *EVIDENCE_FIELDS)
     audit.append(audit_fields)
     for index, row in enumerate(rows, 2):
         for col, field in enumerate(audit_fields, 1):

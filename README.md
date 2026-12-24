@@ -37,12 +37,24 @@ The included **sample workspace runs without API keys**. It uses fabricated invo
 
 The deployed sample workspace, correction flow, VAT calculation, and Excel download were verified on December 24, 2026. Live extraction using external vision providers is disabled on this public deployment and is not covered by this hosted demo.
 
+## Real handwritten invoice samples
+
+The extractor is tailored to actual handwritten UAE service invoices, not just the synthetic demo. Six privacy-redacted original photos illustrate multiline repair descriptions, red invoice IDs (masked in these copies), handwritten quantities, and separate subtotal, VAT and net-total boxes.
+
+| Oven repair | Split A/C servicing | Washing machine repair |
+| --- | --- | --- |
+| ![Redacted handwritten oven repair invoice](samples/redacted/sample-01.jpg) | ![Redacted handwritten A/C service invoice](samples/redacted/sample-02.jpg) | ![Redacted handwritten washing machine invoice](samples/redacted/sample-03.jpg) |
+
+**[Explore all six samples and manually inspected reference values](samples/README.md)**. You can also open the handwritten-bill gallery from the public app's sample workspace. No API keys are needed to view these examples.
+
+Identifier fields, contact details, signatures and stamps are masked or cropped. The reference values are manually inspected, not model outputs; they demonstrate the input format and provide offline arithmetic checks, not measured OCR accuracy.
+
 ## What it does
 
 - Accepts multiple JPEG or PNG bills, validates their image format and size, and strips image metadata during normalization.
 - Routes bills through configured Gemini, OpenRouter and Groq vision providers. Unreadable results, malformed output and failed requests can move to the next available provider.
 - Requires one indexed result per source image so a malformed batch cannot silently drop or misalign bills.
-- Gives users an editable review table. Missing amounts, invalid dates, invalid quantities and duplicate bill IDs are flagged.
+- Gives users an editable review table. Missing amounts, invalid dates, invalid quantities, duplicate bill IDs and inconsistent reported VAT/net totals are flagged.
 - Calculates the shop's 5% VAT convention with decimal currency arithmetic, not binary floating-point rounding.
 - Creates a styled workbook with ready bills sorted by number, a totals row, a separate Review sheet and an Extraction Log. Flagged bills do not contribute to totals.
 - Runs a no-key sample workspace by default; live uploads must be explicitly enabled by the operator.
@@ -98,6 +110,10 @@ The configured model identifiers can be overridden with `GEMINI_MODEL`, `OPENROU
 
 Select **Process my bills**, upload the documents, confirm permission to send their contents to the available providers, and start processing. Verify extracted values against the source images before using the workbook. The app is not an accounting or tax compliance tool.
 
+### Layout-aware extraction
+
+The vision prompt distinguishes red invoice IDs from tax registration numbers, reads the handwritten day-month-year date, treats wrapped repair descriptions as one service and separates the service location from the repair heading. It reads subtotal, VAT and net total from their own invoice boxes and does not infer unavailable fields from stamps or nearby text.
+
 ## Excel workbook
 
 | Field | Meaning |
@@ -108,7 +124,7 @@ Select **Process my bills**, upload the documents, confirm permission to send th
 | UNIT PRICE, TOTAL IN AED | Pre-VAT subtotal (UNIT PRICE mirrors the subtotal to preserve the original shop spreadsheet format) |
 | 5% VAT, TOTAL IN COST | Calculated VAT and final total |
 
-**Monthly Bills** contains only rows with complete, valid fields and unique bill numbers, plus totals. **Review** retains flagged or incomplete rows without inventing missing values. **Extraction Log** records the source, provider, bill number and review status. Text is exported as literal cell content rather than interpreted as formulas.
+**Monthly Bills** contains only rows with complete, valid fields and unique bill numbers, plus totals. **Review** retains flagged or incomplete rows without inventing missing values. **Extraction Log** records the source, provider, bill number, review status and optional reported VAT/net totals. If a reported VAT or net total conflicts with the calculated amount, the bill is held for review. These evidence fields do not change the shop’s original monthly sheet format. Text is exported as literal cell content rather than interpreted as formulas.
 
 ## Testing
 
@@ -117,7 +133,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Tests cover malformed JSON and index matching, request limits, fallback routing, duplicate IDs, invalid money and quantities, exact VAT rounding, workbook content, spreadsheet formula injection, image normalization, and the no-key Streamlit startup. The test suite uses synthetic data and mocked provider responses; it does not require API keys or claim real-world OCR accuracy.
+Tests cover malformed JSON and index matching, request limits, fallback routing, duplicate IDs, invalid money and quantities, exact VAT rounding, workbook content, spreadsheet formula injection, image normalization, and the no-key Streamlit startup. The test suite uses synthetic data, mocked provider responses and manually inspected monetary labels for six redacted original bills. It checks arithmetic consistency and that redacted fields stay unknown; it does not require API keys or measure real-world OCR accuracy.
 
 A GitHub Actions workflow runs the suite on Python 3.11 and 3.12.
 
@@ -143,6 +159,7 @@ final_model.py          Streamlit interface
 bill_core.py            Extraction routing, validation, VAT, Excel generation
 providers.py            Vision APIs and upload normalization
 demo.py                 Synthetic invoices and sample extraction results
+samples/                Redacted handwritten invoices and reference labels
 tests/                  Unit and application smoke tests
 docs/                   Example invoices, workbooks and live app screenshots
 .streamlit/             Theme and safe secrets template
@@ -154,7 +171,7 @@ Dockerfile              Container deployment
 
 - This implementation is tailored to the original AL-HALAL service-bill layout. Other invoice formats may require a different extraction prompt and schema.
 - Ambiguous handwriting can produce incorrect values even if they pass field validation. Check every row against the original bill.
-- When live extraction is enabled, invoice content is transmitted to configured third-party services. Obtain appropriate authorization and review their data handling terms. The public demo uses only fabricated data.
+- When live extraction is enabled, invoice content is transmitted to configured third-party services. Obtain appropriate authorization and review their data handling terms. The public editable demo uses fabricated data; a separate gallery includes only redacted originals and manually inspected non-identifying references.
 - The 5% calculation is the original project's spreadsheet convention, not a universal tax rule.
 
 ## Author

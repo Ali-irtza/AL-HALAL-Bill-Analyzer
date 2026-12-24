@@ -1,0 +1,8 @@
+[
+  {"image": "sample-01.jpg", "DESCRIPTION": "Oven repair", "QTY": 1, "TOTAL IN AED": 120, "Reported VAT": 6, "Reported net total": 126},
+  {"image": "sample-02.jpg", "DESCRIPTION": "Split A/C servicing", "QTY": 1, "TOTAL IN AED": 180, "Reported VAT": 9, "Reported net total": 189},
+  {"image": "sample-03.jpg", "DESCRIPTION": "Washing machine repair", "QTY": 1, "TOTAL IN AED": 180, "Reported VAT": 9, "Reported net total": 189},
+  {"image": "sample-04.jpg", "DESCRIPTION": "Refrigerator repair", "QTY": 1, "TOTAL IN AED": 80, "Reported VAT": 4, "Reported net total": 84},
+  {"image": "sample-05.jpg", "DESCRIPTION": "Washing machine repair", "QTY": 1, "TOTAL IN AED": 200, "Reported VAT": 10, "Reported net total": 210},
+  {"image": "sample-06.jpg", "DESCRIPTION": "Refrigerator repair", "QTY": 1, "TOTAL IN AED": 180, "Reported VAT": 9, "Reported net total": 189}
+]

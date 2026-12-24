@@ -12,6 +12,9 @@ def test_sample_app_loads_without_credentials(monkeypatch):
     assert values["Ready for export"] == "2"
     assert values["Needs review"] == "1"
     assert values["Ready total · AED"] == "525.00"
+    app.selectbox[0].set_value(5).run()
+    assert not app.exception
+    assert any("Net total: AED 189.00" in str(item.value) for item in app.markdown)
     app.radio[0].set_value("Process my bills").run()
     assert not app.exception
     assert any("Live extraction is disabled" in item.value for item in app.warning)
